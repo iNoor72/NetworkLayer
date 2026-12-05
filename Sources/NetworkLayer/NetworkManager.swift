@@ -9,69 +9,67 @@ import Foundation
 
 public class NetworkManager: NetworkServiceProtocol {
     public static let shared = NetworkManager()
-    private init() {}
-    
+    private let session: URLSession
+
+    private convenience init() {
+        self.init(session: .shared)
+    }
+
+    init(session: URLSession) {
+        self.session = session
+    }
+
     public func request<T: Decodable>(with endpoint: Endpoint, completion: @escaping (Result<T, NetworkError>) -> Void) {
-        let session = URLSession.shared
         do {
             let request = try endpoint.asURLRequest()
             let task = session.dataTask(with: request) { data, response, error in
-                if let _ = error {
-                    completion(.failure(.unknown))
+                if let error = error {
+                    completion(.failure(NetworkError(transportError: error)))
                     return
                 }
-                
-                guard let response = response as? HTTPURLResponse, 200..<300 ~= response.statusCode else {
-                    completion(.failure(.invalidResponse))
-                    return
-                }
-                
+
                 guard let data = data else {
                     completion(.failure(.noData))
                     return
                 }
-                
-                do {
-                    let decoder = JSONDecoder()
-                    let decodedData = try decoder.decode(T.self, from: data)
-                    completion(.success(decodedData))
-                } catch {
-                    completion(.failure(.decodingError))
-                }
+
+                completion(Self.result(from: data, response: response))
             }
             task.resume()
         } catch {
             completion(.failure(.invalidURL))
         }
     }
-    
+
     public func request<T: Decodable>(with endpoint: Endpoint) async -> Result<T, NetworkError> {
-        let session = URLSession.shared
-        
         do {
             let request = try endpoint.asURLRequest()
-            
+
             do {
                 let (data, response) = try await session.data(for: request)
-                
-                guard let response = response as? HTTPURLResponse, 200..<300 ~= response.statusCode else {
-                    return .failure(.invalidResponse)
-                }
-                
-                do {
-                    let decoder = JSONDecoder()
-                    let decodedData = try decoder.decode(T.self, from: data)
-                    return .success(decodedData)
-                } catch {
-                    return .failure(.decodingError)
-                }
-                
+                return Self.result(from: data, response: response)
             } catch {
-                return .failure(.decodingError)
+                return .failure(NetworkError(transportError: error))
             }
-            
+
         } catch {
             return .failure(.invalidURL)
+        }
+    }
+
+    private static func result<T: Decodable>(from data: Data, response: URLResponse?) -> Result<T, NetworkError> {
+        guard let response = response as? HTTPURLResponse else {
+            return .failure(.invalidResponse)
+        }
+
+        guard 200..<300 ~= response.statusCode else {
+            return .failure(response.statusCode == 429 ? .rateLimited : .httpStatus(response.statusCode))
+        }
+
+        do {
+            return .success(try JSONDecoder().decode(T.self, from: data))
+        } catch {
+            return .failure(.decodingError)
         }
     }
 }
