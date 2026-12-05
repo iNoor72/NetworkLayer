@@ -94,7 +94,7 @@ private final class StubURLProtocol: URLProtocol {
         case failure(URLError)
     }
 
-    nonisolated(unsafe) static var stub: Stub?
+    static var stub: Stub?
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
